@@ -1,0 +1,81 @@
+"""One end of mixed doubles as an RL episode.
+
+Both teams are driven from outside (self-play). After each shot the environment
+reports whose turn it is. At the end of the end, each team's reward is the
+end score seen from that team (+points for the scorer, -points for the other).
+
+Angular velocity convention: simulator convention (counter-clockwise positive).
+"""
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import rules
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in (os.path.join(_HERE, "..", "build", "Release"), os.path.join(_HERE, "..", "build")):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
+import mdsim  # noqa: E402
+
+
+@dataclass
+class EndState:
+    setup: rules.EndSetup
+    pos: np.ndarray
+    present: np.ndarray
+    shot: int = 0
+    fouls: list = field(default_factory=list)
+
+    @property
+    def done(self) -> bool:
+        return self.shot >= rules.SHOTS_PER_END
+
+    @property
+    def to_move(self) -> int:
+        return rules.shooter_slot(self.setup, self.shot)[0]
+
+
+class EndEnv:
+    def __init__(self, seed: int | None = None, noise: bool = True, seconds_per_frame: float = 0.001):
+        self.rng = np.random.default_rng(seed)
+        self.noise = noise
+        self.dt = seconds_per_frame
+        self.state: EndState | None = None
+
+    def reset(self, setup: rules.EndSetup | None = None) -> EndState:
+        setup = setup or rules.EndSetup()
+        pos, present = rules.positioned_stones(setup)
+        self.state = EndState(setup, pos, present)
+        return self.state
+
+    def step(self, vx: float, vy: float, omega: float):
+        """Deliver one stone. Returns (state, rewards[2] or None, info)."""
+        s = self.state
+        assert s is not None and not s.done
+        team, thrown = rules.shooter_slot(s.setup, s.shot)
+        if self.noise:
+            vx, vy, omega = rules.apply_noise(vx, vy, omega, self.rng)
+        else:
+            omega = rules.clamp_omega(omega)
+        before_pos, before_present = s.pos.copy(), s.present.copy()
+        pos, present, _ = mdsim.simulate(before_pos, before_present, thrown, vx, vy, omega, self.dt)
+        foul = rules.modified_fgz_foul(s.shot, before_present, present, thrown)
+        if foul:
+            pos, present = before_pos, before_present.copy()
+            present[thrown] = False
+            s.fouls.append(s.shot)
+        s.pos, s.present = np.asarray(pos, np.float32), np.asarray(present, bool)
+        s.shot += 1
+        rewards = None
+        if s.done:
+            scorer, points = rules.score_end(s.pos, s.present)
+            rewards = np.zeros(2, np.float32)
+            if scorer is not None:
+                rewards[scorer] = points
+                rewards[1 - scorer] = -points
+        return s, rewards, {"team": team, "foul": foul, "actual": (vx, vy, omega)}
