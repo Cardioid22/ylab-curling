@@ -7,7 +7,7 @@
 // Stone removal follows the official DigitalCurling3 ApplyMove():
 //   - while moving: removed if it touches a side boundary or is completely past the back line
 //   - after all stones stop: removed if it has not completely crossed the hog line
-// Rules such as the free guard zone are applied in Python (mdrl/rules.py).
+// Rules such as the free guard zone are applied in Python (dcrl/rules.py).
 
 #include <array>
 #include <cmath>
@@ -173,8 +173,8 @@ py::tuple calculate_shot(float target_x, float target_y, float target_speed, boo
 
 }  // namespace
 
-PYBIND11_MODULE(mdsim, m) {
-    m.doc() = "Official DigitalCurling FCV1 simulator bound for RL (md_rl)";
+PYBIND11_MODULE(dcsim, m) {
+    m.doc() = "Official DigitalCurling FCV1 simulator bound for RL (dc4_rl)";
     m.attr("N_STONES") = kStones;
     m.attr("STONE_RADIUS") = kRadius;
     m.attr("HOG_LINE_Y") = kHogLineY;

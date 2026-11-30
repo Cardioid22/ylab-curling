@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(md_rl_sim LANGUAGES CXX)
+project(dc4_rl_sim LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,10 +28,10 @@ execute_process(COMMAND "${Python_EXECUTABLE}" -c "import pybind11; print(pybind
                 OUTPUT_VARIABLE pybind11_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
 find_package(pybind11 CONFIG REQUIRED)
 
-pybind11_add_module(mdsim cpp/mdsim.cpp $<TARGET_OBJECTS:digitalcurling_simulator_fcv1_obj>)
-target_include_directories(mdsim PRIVATE
+pybind11_add_module(dcsim cpp/dcsim.cpp $<TARGET_OBJECTS:digitalcurling_simulator_fcv1_obj>)
+target_include_directories(dcsim PRIVATE
   ${digitalcurling_SOURCE_DIR}/src/simulator/src/fcv1)
-target_link_libraries(mdsim PRIVATE digitalcurling::plugin_api box2d)
+target_link_libraries(dcsim PRIVATE digitalcurling::plugin_api box2d)
 if(MSVC)
-  target_compile_options(mdsim PRIVATE /utf-8 /O2)
+  target_compile_options(dcsim PRIVATE /utf-8 /O2)
 endif()

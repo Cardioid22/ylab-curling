@@ -91,5 +91,5 @@ CoG の締切 (3/1) が GAT (3 月) より先なので、論文 → 大会の順
 - シミュレータ: サーバーは Linux 用のビルド済み `src/simulator.so` (`StoneSimulator`) を同梱。元になる C++ ライブラリは https://github.com/digitalcurling/DigitalCurling (C++17、FCV1 プラグイン、Windows/macOS/Linux)。→ これを pybind11 で Python から呼び、サーバーの `simulator.so` と同じ入力で同じ結果になるかを確かめてから使う。速くする工夫 (軌跡を出さない、まとめて計算、自作の高速版) は速度を測ってから。
 
 ### 2026-11-30 追加決定と着手
-- 対象はミックスダブルス (2 人制)。4 人制は扱わない。言語は自由。ディレクトリは `md_rl/` (ylab-curling 内)。
-- 公式 FCV1 の Python 呼び出し・ミックスダブルス 1 エンド環境・テストを `md_rl/` に作成。詳細と測定値は `md_rl/README.md`。
+- 対象は DC4 の通常ルール (4 人制、1 エンド 16 投) の AI 同士の対戦。ミックスダブルスは使わない (11/30 に一度ミックスダブルスで作ったのは読み違い)。言語は自由。ディレクトリは `dc4_rl/` (ylab-curling 内)。
+- 公式 FCV1 の Python 呼び出し・1 エンド環境・テストを `dc4_rl/` に作成。詳細と測定値は `dc4_rl/README.md`。

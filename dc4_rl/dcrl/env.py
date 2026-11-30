@@ -1,4 +1,4 @@
-"""One end of mixed doubles as an RL episode.
+"""One end of standard curling (DigitalCurling4, 16 shots) as an RL episode.
 
 Both teams are driven from outside (self-play). After each shot the environment
 reports whose turn it is. At the end of the end, each team's reward is the
@@ -20,7 +20,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 for _p in (os.path.join(_HERE, "..", "build", "Release"), os.path.join(_HERE, "..", "build")):
     if os.path.isdir(_p) and _p not in sys.path:
         sys.path.insert(0, _p)
-import mdsim  # noqa: E402
+import dcsim  # noqa: E402
 
 
 @dataclass
@@ -49,7 +49,8 @@ class EndEnv:
 
     def reset(self, setup: rules.EndSetup | None = None) -> EndState:
         setup = setup or rules.EndSetup()
-        pos, present = rules.positioned_stones(setup)
+        pos = np.zeros((16, 2), np.float32)
+        present = np.zeros(16, bool)
         self.state = EndState(setup, pos, present)
         return self.state
 
@@ -63,8 +64,8 @@ class EndEnv:
         else:
             omega = rules.clamp_omega(omega)
         before_pos, before_present = s.pos.copy(), s.present.copy()
-        pos, present, _ = mdsim.simulate(before_pos, before_present, thrown, vx, vy, omega, self.dt)
-        foul = rules.modified_fgz_foul(s.shot, before_present, present, thrown)
+        pos, present, _ = dcsim.simulate(before_pos, before_present, thrown, vx, vy, omega, self.dt)
+        foul = rules.rule_foul(s.setup, s.shot, team, before_pos, before_present, pos, present)
         if foul:
             pos, present = before_pos, before_present.copy()
             present[thrown] = False
