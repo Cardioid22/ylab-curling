@@ -8,9 +8,14 @@ Sources:
   DigitalCurling core library (commit bc62fe3)
     - src/core/include/digitalcurling/rules/free_guard_zone.hpp
     - src/core/include/digitalcurling/rules/no_tick_shot.hpp
-The DC4 server applies these rules inside the closed simulator.so. Which shot
-numbers the rules cover (first 5 deliveries, as in the World Curling rule, is
-assumed here) must be checked against simulator.so.
+The DC4 server applies these rules inside the closed simulator.so. Checked
+against it (tests/verify_server_sim.py, 2026-12):
+  - the rules cover deliveries 0..4 of an end (World Curling five-rock rule)
+  - free guard zone: a foul only when an opponent's guard is REMOVED from play
+    (moving it out of the zone is allowed; same as DigitalCurling3, unlike the
+    core header free_guard_zone.hpp)
+  - no-tick: the free guard zone rule above AND the no-tick condition
+  - on a foul the board returns to the pre-shot state and the delivered stone is removed
 
 Stone slots (same as the simulator, 16 slots): team t uses slots t*8 + k,
 k = 0..7 is the k-th stone the team delivers in the end.
@@ -73,23 +78,23 @@ def _on_center_line(p) -> bool:
 
 def rule_foul(setup: EndSetup, shot: int, team: int,
               before_pos, before_present, after_pos, after_present) -> bool:
-    """Free guard zone / no-tick check, following the DigitalCurling core library."""
+    """Free guard zone / no-tick check as the DC4 server applies it (see module docstring)."""
     if shot >= setup.rule_shots:
         return False
+    if setup.rule not in ("fgz", "no_tick"):
+        raise ValueError(setup.rule)
     opp = 1 - team
     for k in range(8):
         i = slot(opp, k)
         if not before_present[i]:
             continue
         p = before_pos[i]
-        if setup.rule == "fgz":
-            if _in_fgz(p) and (not after_present[i] or not _in_fgz(after_pos[i])):
-                return True
-        elif setup.rule == "no_tick":
-            if _in_fgz(p) and _on_center_line(p) and (not after_present[i] or not _on_center_line(after_pos[i])):
-                return True
-        else:
-            raise ValueError(setup.rule)
+        if not _in_fgz(p):
+            continue
+        if not after_present[i]:
+            return True                                  # guard removed (both rules)
+        if setup.rule == "no_tick" and _on_center_line(p) and not _on_center_line(after_pos[i]):
+            return True                                  # centre-line guard ticked off the line
     return False
 
 

@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DC4 Game Viewer</title>
+<style>
+:root {
+  --bg: #f4f6f8; --panel: #ffffff; --ink: #1d2733; --muted: #5d6b7a; --line: #d9e0e7;
+  --ice: #eef4f8; --ice-line: #9fb3c4; --ring12: #3b6fb6; --ring4: #c8323a; --ringw: #ffffff;
+  --t0: #d23a3a; --t1: #e7b416; --accent: #2b6cb0; --foul: #b42318; --sel: #e6eef7;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161b; --panel: #1b2128; --ink: #e5eaf0; --muted: #98a6b5; --line: #2c353f;
+    --ice: #dfe8ee; --ice-line: #8aa0b2; --sel: #24303c; --accent: #6aa5e6; --foul: #f0857a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161b; --panel: #1b2128; --ink: #e5eaf0; --muted: #98a6b5; --line: #2c353f;
+  --ice: #dfe8ee; --ice-line: #8aa0b2; --sel: #24303c; --accent: #6aa5e6; --foul: #f0857a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px;
+  border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+header .meta { color: var(--muted); font-size: 13px; }
+header .spacer { flex: 1; }
+button, select, label.file { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover, label.file:hover { border-color: var(--accent); }
+button.on { background: var(--sel); border-color: var(--accent); }
+label.file input { display: none; }
+main { display: grid; grid-template-columns: auto auto minmax(320px, 1fr); align-items: start; gap: 12px; padding: 12px 16px; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr 56px; } .side { grid-column: 1 / -1; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+canvas { display: block; border-radius: 4px; margin: 0 auto; }
+.controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.controls .grow { flex: 1; }
+input[type=range] { width: 100%; }
+.side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+tr.sel td { background: var(--sel); }
+tbody tr { cursor: pointer; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 6px; border: 1px solid rgba(0,0,0,.25); }
+.foul { color: var(--foul); font-weight: 650; }
+.hammer { color: var(--muted); font-size: 12px; }
+.kv { display: grid; grid-template-columns: auto 1fr 1fr; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+.kv .h { color: var(--muted); font-size: 12px; }
+.empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+.drop { outline: 2px dashed var(--accent); outline-offset: -8px; }
+.small { font-size: 12px; color: var(--muted); }
+pre.info { margin: 0; max-height: 160px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>DC4 Game Viewer</h1>
+  <select id="gameSel" title="読み込んだ試合"></select>
+  <span class="meta" id="meta"></span>
+  <span class="spacer"></span>
+  <label class="file">ログを開く<input id="file" type="file" accept=".json" multiple></label>
+  <button id="themeBtn" title="表示テーマ">テーマ</button>
+</header>
+<div id="empty" class="empty">試合ログ (dc4_rl.game/1 形式の JSON) をここにドラッグするか、「ログを開く」から選んでください。</div>
+<main id="app" hidden>
+  <div class="card">
+    <canvas id="house"></canvas>
+    <div class="controls">
+      <button id="prevEnd" title="前のエンド (↑)">◀◀</button>
+      <button id="prevShot" title="前の投 (←)">◀</button>
+      <button id="play" title="この投を再生 (Space)">▶ 再生</button>
+      <button id="nextShot" title="次の投 (→)">▶</button>
+      <button id="nextEnd" title="次のエンド (↓)">▶▶</button>
+      <select id="speed" title="再生速度"><option value="1">×1</option><option value="4" selected>×4</option><option value="10">×10</option><option value="30">×30</option></select>
+      <button id="trajBtn" class="on" title="軌跡の表示 (T)">軌跡</button>
+      <button id="beforeBtn" title="投げる前の盤面 (B)">投げる前</button>
+    </div>
+    <div class="controls"><input id="scrub" class="grow" type="range" min="0" max="1000" value="1000"><span class="small" id="clock"></span></div>
+  </div>
+  <div class="card"><canvas id="sheet"></canvas></div>
+  <div class="side">
+    <div class="card"><table id="score"></table></div>
+    <div class="card"><table id="shots"></table></div>
+    <div class="card" id="detail"></div>
+  </div>
+</main>
+<script>
+"use strict";
+const R = 0.145, TEE = 38.405, HOG = 32.004, BACK = 40.234, HALF = 2.375;
+const RINGS = [[1.829, "--ring12"], [1.219, "--ringw"], [0.610, "--ring4"], [0.152, "--ringw"]];
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const $ = id => document.getElementById(id);
+
+let games = [], gi = 0, ei = 0, si = 0;   // game, end, shot index
+let showTraj = true, showBefore = false;
+let anim = null, animT = null;
+let houseCssH = 600;            // animation state: time in seconds within the shot
+
+// ---------- loading ----------
+function addGames(list) {
+  for (const g of list) {
+    if (!g || g.format !== "dc4_rl.game/1") { alert("dc4_rl.game/1 形式ではないファイルがありました"); continue; }
+    games.push(g);
+  }
+  if (!games.length) return;
+  $("gameSel").innerHTML = games.map((g, i) => `<option value="${i}">${i + 1}. ${esc(g.meta?.teams?.[0] ?? "team0")} vs ${esc(g.meta?.teams?.[1] ?? "team1")} ${esc(g.meta?.created ?? "")}</option>`).join("");
+  gi = games.length - 1; $("gameSel").value = gi; ei = 0; si = 0;
+  $("empty").hidden = true; $("app").hidden = false;
+  stopAnim(); render();
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+async function readFiles(files) {
+  const out = [];
+  for (const f of files) { try { out.push(JSON.parse(await f.text())); } catch (e) { alert(`${f.name}: JSON を読めません`); } }
+  addGames(out);
+}
+$("file").addEventListener("change", e => readFiles(e.target.files));
+document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("drop"); });
+document.addEventListener("dragleave", () => document.body.classList.remove("drop"));
+document.addEventListener("drop", e => { e.preventDefault(); document.body.classList.remove("drop"); readFiles(e.dataTransfer.files); });
+$("gameSel").addEventListener("change", e => { gi = +e.target.value; ei = 0; si = 0; stopAnim(); render(); });
+
+// ---------- helpers ----------
+const game = () => games[gi];
+const end = () => game().ends[ei];
+const shot = () => end().shots[si];
+const teamColor = t => css(t === 0 ? "--t0" : "--t1");
+const teamName = t => game().meta?.teams?.[t] ?? `team${t}`;
+const deg = a => (a * 180 / Math.PI).toFixed(3) + "°";
+const f3 = v => (v >= 0 ? "+" : "") + v.toFixed(3);
+
+function boardAt(sh, t) {
+  // positions at time t (seconds) of a shot: start from "before", overwrite with trajectory frames up to t
+  if (t === null || t === undefined) return showBefore ? sh.before : sh.after;
+  const tr = sh.trajectory || [];
+  const last = tr.length ? tr[tr.length - 1][0] : 0;
+  if (!tr.length || t >= last) return sh.after;
+  const pos = sh.before.map(p => p ? p.slice() : null);
+  let k = 0;
+  while (k < tr.length && tr[k][0] <= t) {
+    for (const [i, x, y] of tr[k][1]) pos[i] = [x, y];
+    k++;
+  }
+  // interpolate toward the next frame for smooth motion
+  if (k > 0 && k < tr.length) {
+    const [t0] = tr[k - 1], [t1, fr1] = tr[k], a = (t - t0) / Math.max(t1 - t0, 1e-6);
+    const prev = new Map(tr[k - 1][1].map(([i, x, y]) => [i, [x, y]]));
+    for (const [i, x, y] of fr1) { const p = prev.get(i); if (p) pos[i] = [p[0] + (x - p[0]) * a, p[1] + (y - p[1]) * a]; }
+  }
+  return pos;
+}
+
+// ---------- drawing ----------
+function setupCanvas(cv, wM, hM, maxCssW, maxCssH) {
+  let cssW = maxCssW;
+  if (maxCssH && cssW * hM / wM > maxCssH) cssW = maxCssH * wM / hM;
+  const scale = cssW / wM, cssH = hM * scale, dpr = window.devicePixelRatio || 1;
+  cv.style.width = cssW + "px"; cv.style.height = cssH + "px"; cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
+  const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, scale, cssW, cssH };
+}
+function drawSheet(ctx, X, Y, s, y0, y1) {
+  ctx.fillStyle = css("--ice"); ctx.fillRect(X(-HALF), Y(y1), 2 * HALF * s, (y1 - y0) * s);
+  for (const [r, c] of RINGS) {
+    if (TEE + r < y0 || TEE - r > y1) continue;
+    ctx.beginPath(); ctx.arc(X(0), Y(TEE), r * s, 0, 2 * Math.PI); ctx.fillStyle = css(c); ctx.fill();
+  }
+  ctx.strokeStyle = css("--ice-line"); ctx.lineWidth = 1;
+  const hl = y => { if (y >= y0 && y <= y1) { ctx.beginPath(); ctx.moveTo(X(-HALF), Y(y)); ctx.lineTo(X(HALF), Y(y)); ctx.stroke(); } };
+  hl(TEE); hl(BACK); ctx.lineWidth = 2; hl(HOG); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(X(0), Y(y0)); ctx.lineTo(X(0), Y(y1)); ctx.stroke();
+}
+function drawStones(ctx, X, Y, s, pos, highlight, labels) {
+  pos.forEach((p, i) => {
+    if (!p) return;
+    const t = i < 8 ? 0 : 1;
+    ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), R * s, 0, 2 * Math.PI);
+    ctx.fillStyle = "#9aa3ab"; ctx.fill();
+    ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), R * s * 0.72, 0, 2 * Math.PI);
+    ctx.fillStyle = teamColor(t); ctx.fill();
+    ctx.lineWidth = i === highlight ? 2.5 : 1; ctx.strokeStyle = i === highlight ? "#111" : "rgba(0,0,0,.45)";
+    ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), R * s, 0, 2 * Math.PI); ctx.stroke();
+    if (labels && R * s > 7) {
+      ctx.fillStyle = "#111"; ctx.font = `${Math.round(R * s * 0.8)}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(String((i % 8) + 1), X(p[0]), Y(p[1]) + 0.5);
+    }
+  });
+}
+function drawTraj(ctx, X, Y, sh) {
+  const tr = sh.trajectory; if (!tr || !tr.length) return;
+  const paths = new Map();
+  for (const [, fr] of tr) for (const [i, x, y] of fr) { if (!paths.has(i)) paths.set(i, []); paths.get(i).push([x, y]); }
+  for (const [i, pts] of paths) {
+    const b = sh.before[i];
+    if (b) pts.unshift(b);
+    ctx.strokeStyle = teamColor(i < 8 ? 0 : 1); ctx.globalAlpha = 0.85; ctx.lineWidth = 1.6; ctx.setLineDash(i === sh.slot ? [] : [4, 3]);
+    ctx.beginPath(); pts.forEach(([x, y], k) => k ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))); ctx.stroke();
+  }
+  ctx.setLineDash([]); ctx.globalAlpha = 1;
+}
+function drawHouse() {
+  const y0 = 30.9, y1 = 41.2, w = 2 * HALF, h = y1 - y0;
+  const { ctx, scale: s, cssH } = setupCanvas($("house"), w, h,
+    Math.min(560, window.innerWidth < 900 ? window.innerWidth - 120 : window.innerWidth * 0.42), Math.max(320, window.innerHeight - 150));
+  houseCssH = cssH;
+  const X = x => (x + HALF) * s, Y = y => (y1 - y) * s;
+  drawSheet(ctx, X, Y, s, y0, y1);
+  const sh = shot();
+  if (showTraj && !showBefore) drawTraj(ctx, X, Y, sh);
+  drawStones(ctx, X, Y, s, boardAt(sh, animT), showBefore ? -1 : sh.slot, true);
+  if (sh.foul && animT === null && !showBefore) {
+    ctx.fillStyle = css("--foul"); ctx.font = "600 14px system-ui"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText("反則: 盤面を戻した", 8, 8);
+  }
+}
+function drawFullSheet() {
+  const y0 = -0.5, y1 = 41.5, w = 2 * HALF, h = y1 - y0;
+  const cv = $("sheet"), cssW = Math.max(36, houseCssH * w / h), s = cssW / w;
+  const { ctx } = setupCanvas(cv, w, h, cssW);
+  const X = x => (x + HALF) * s, Y = y => (y1 - y) * s;
+  drawSheet(ctx, X, Y, s, y0, y1);
+  const sh = shot();
+  if (showTraj) drawTraj(ctx, X, Y, sh);
+  drawStones(ctx, X, Y, s, boardAt(sh, animT), sh.slot, false);
+}
+
+// ---------- tables ----------
+function renderScore() {
+  const g = game(), n = g.ends.length;
+  const tot = [0, 1].map(t => g.ends.reduce((a, e) => a + (e.score?.[t] ?? 0), 0));
+  let h = `<thead><tr><th>チーム</th>${g.ends.map((e, i) => `<th>${i + 1}</th>`).join("")}<th>計</th></tr></thead><tbody>`;
+  for (const t of [0, 1]) {
+    h += `<tr><td><span class="dot" style="background:${teamColor(t)}"></span>${esc(teamName(t))}</td>` +
+      g.ends.map((e, i) => `<td data-end="${i}" style="${i === ei ? "font-weight:700" : ""}">${e.score?.[t] ?? 0}${e.hammer === t ? '<span class="hammer">*</span>' : ""}</td>`).join("") +
+      `<td><b>${tot[t]}</b></td></tr>`;
+  }
+  $("score").innerHTML = h + `</tbody><caption class="small" style="caption-side:bottom;text-align:left">* = そのエンドのハンマー。列をクリックでエンド移動。ルール: ${esc(g.meta?.rule ?? "-")}</caption>`;
+  $("score").querySelectorAll("td[data-end]").forEach(td => td.onclick = () => { ei = +td.dataset.end; si = 0; stopAnim(); render(); });
+}
+function renderShots() {
+  const e = end();
+  let h = `<thead><tr><th>投</th><th>速さ</th><th>角度</th><th>角速度</th><th>反則</th></tr></thead><tbody>`;
+  e.shots.forEach((sh, k) => {
+    h += `<tr data-k="${k}" class="${k === si ? "sel" : ""}"><td><span class="dot" style="background:${teamColor(sh.team)}"></span>${k + 1}</td>` +
+      `<td>${sh.intended.speed.toFixed(3)}</td><td>${deg(sh.intended.angle)}</td><td>${f3(sh.intended.omega)}</td>` +
+      `<td class="${sh.foul ? "foul" : ""}">${sh.foul ? "反則" : ""}</td></tr>`;
+  });
+  $("shots").innerHTML = h + "</tbody>";
+  $("shots").querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => { si = +tr.dataset.k; stopAnim(); render(); });
+}
+function renderDetail() {
+  const sh = shot(), a = sh.intended, b = sh.actual;
+  const spin = a.omega > 0 ? "反時計回り" : "時計回り";
+  let h = `<div style="margin-bottom:6px"><b>第 ${end().end + 1} エンド 第 ${si + 1} 投</b> ` +
+    `<span class="dot" style="background:${teamColor(sh.team)}"></span>${esc(teamName(sh.team))} (石 ${(sh.slot % 8) + 1}, ${spin})` +
+    `${sh.foul ? ' <span class="foul">反則</span>' : ""}</div>` +
+    `<div class="kv"><span class="h"></span><span class="h">狙い</span><span class="h">実際 (誤差込み)</span>` +
+    `<span>速さ [m/s]</span><span>${a.speed.toFixed(4)}</span><span>${b.speed.toFixed(4)}</span>` +
+    `<span>角度</span><span>${deg(a.angle)}</span><span>${deg(b.angle)}</span>` +
+    `<span>角速度 [rad/s]</span><span>${f3(a.omega)}</span><span>${f3(b.omega)}</span>` +
+    `<span>vx, vy</span><span>${a.vx.toFixed(4)}, ${a.vy.toFixed(4)}</span><span>${b.vx.toFixed(4)}, ${b.vy.toFixed(4)}</span></div>`;
+  if (sh.info && Object.keys(sh.info).length) h += `<div class="small" style="margin-top:8px">情報</div><pre class="info">${esc(JSON.stringify(sh.info, null, 1))}</pre>`;
+  $("detail").innerHTML = h;
+}
+function render() {
+  const g = game();
+  $("meta").textContent = `${teamName(0)} vs ${teamName(1)} / ${g.ends.length} エンド`;
+  renderScore(); renderShots(); renderDetail(); drawHouse(); drawFullSheet(); updateClock();
+  $("beforeBtn").classList.toggle("on", showBefore); $("trajBtn").classList.toggle("on", showTraj);
+}
+
+// ---------- animation ----------
+function shotDuration(sh) { const tr = sh.trajectory; return tr && tr.length ? tr[tr.length - 1][0] : 0; }
+function updateClock() {
+  const d = shotDuration(shot());
+  $("clock").textContent = animT === null ? (d ? `${d.toFixed(1)} s` : "軌跡なし") : `${animT.toFixed(1)} / ${d.toFixed(1)} s`;
+  $("scrub").value = animT === null ? 1000 : Math.round(1000 * animT / Math.max(d, 1e-6));
+}
+function stopAnim() { if (anim) cancelAnimationFrame(anim); anim = null; animT = null; $("play").textContent = "▶ 再生"; }
+function play() {
+  if (anim) { stopAnim(); render(); return; }
+  const d = shotDuration(shot()); if (!d) return;
+  showBefore = false; animT = 0; $("play").textContent = "■ 停止";
+  let last = performance.now();
+  const step = now => {
+    animT += (now - last) / 1000 * +$("speed").value; last = now;
+    if (animT >= d) { stopAnim(); render(); return; }
+    drawHouse(); drawFullSheet(); updateClock(); anim = requestAnimationFrame(step);
+  };
+  anim = requestAnimationFrame(step);
+}
+$("scrub").addEventListener("input", e => {
+  if (anim) { cancelAnimationFrame(anim); anim = null; $("play").textContent = "▶ 再生"; }
+  const d = shotDuration(shot()); const v = +e.target.value;
+  animT = v >= 1000 || !d ? null : d * v / 1000; showBefore = false; drawHouse(); drawFullSheet(); updateClock();
+});
+
+// ---------- navigation ----------
+function moveShot(dv) {
+  const e = end(); let k = si + dv;
+  if (k < 0 && ei > 0) { ei--; k = game().ends[ei].shots.length - 1; }
+  else if (k >= e.shots.length && ei < game().ends.length - 1) { ei++; k = 0; }
+  si = Math.max(0, Math.min(k, end().shots.length - 1)); stopAnim(); render();
+}
+function moveEnd(dv) { ei = Math.max(0, Math.min(ei + dv, game().ends.length - 1)); si = 0; stopAnim(); render(); }
+$("prevShot").onclick = () => moveShot(-1); $("nextShot").onclick = () => moveShot(1);
+$("prevEnd").onclick = () => moveEnd(-1); $("nextEnd").onclick = () => moveEnd(1);
+$("play").onclick = play;
+$("trajBtn").onclick = () => { showTraj = !showTraj; render(); };
+$("beforeBtn").onclick = () => { showBefore = !showBefore; stopAnim(); render(); };
+document.addEventListener("keydown", e => {
+  if (!games.length || e.target.tagName === "SELECT") return;
+  const k = e.key;
+  if (k === "ArrowLeft") moveShot(-1); else if (k === "ArrowRight") moveShot(1);
+  else if (k === "ArrowUp") moveEnd(-1); else if (k === "ArrowDown") moveEnd(1);
+  else if (k === " ") play(); else if (k === "t" || k === "T") $("trajBtn").click();
+  else if (k === "b" || k === "B") $("beforeBtn").click();
+  else return;
+  e.preventDefault();
+});
+$("themeBtn").onclick = () => {
+  const r = document.documentElement, cur = r.dataset.theme;
+  r.dataset.theme = cur === "dark" ? "light" : cur === "light" ? "" : "dark";
+  if (!r.dataset.theme) delete r.dataset.theme;
+  if (games.length) render();
+};
+window.addEventListener("resize", () => { if (games.length) render(); });
+
+// data embedded by scripts/view.py
+if (window.DC4_GAMES) addGames(window.DC4_GAMES);
+</script>
+</body>
+</html>

@@ -41,10 +41,13 @@ class EndState:
 
 
 class EndEnv:
-    def __init__(self, seed: int | None = None, noise: bool = True, seconds_per_frame: float = 0.001):
+    def __init__(self, seed: int | None = None, noise: bool = True, seconds_per_frame: float = 0.001,
+                 record_every: int = 0):
+        """record_every > 0: return the trajectory (every record_every physics steps; 100 = 0.1 s)."""
         self.rng = np.random.default_rng(seed)
         self.noise = noise
         self.dt = seconds_per_frame
+        self.record_every = record_every
         self.state: EndState | None = None
 
     def reset(self, setup: rules.EndSetup | None = None) -> EndState:
@@ -59,12 +62,15 @@ class EndEnv:
         s = self.state
         assert s is not None and not s.done
         team, thrown = rules.shooter_slot(s.setup, s.shot)
+        intended = (vx, vy, omega)
         if self.noise:
             vx, vy, omega = rules.apply_noise(vx, vy, omega, self.rng)
         else:
             omega = rules.clamp_omega(omega)
         before_pos, before_present = s.pos.copy(), s.present.copy()
-        pos, present, _ = dcsim.simulate(before_pos, before_present, thrown, vx, vy, omega, self.dt)
+        out = dcsim.simulate(before_pos, before_present, thrown, vx, vy, omega, self.dt, self.record_every)
+        pos, present = out[0], out[1]
+        trajectory = out[3] if self.record_every > 0 else None
         foul = rules.rule_foul(s.setup, s.shot, team, before_pos, before_present, pos, present)
         if foul:
             pos, present = before_pos, before_present.copy()
@@ -79,4 +85,6 @@ class EndEnv:
             if scorer is not None:
                 rewards[scorer] = points
                 rewards[1 - scorer] = -points
-        return s, rewards, {"team": team, "foul": foul, "actual": (vx, vy, omega)}
+        return s, rewards, {"team": team, "slot": thrown, "foul": foul, "intended": intended,
+                            "actual": (vx, vy, omega), "before": (before_pos, before_present),
+                            "trajectory": trajectory}
