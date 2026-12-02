@@ -92,6 +92,12 @@ def play_game(args):
             "ends": ends if keep_log else None}
 
 
+def safe_name(text):
+    """File-name friendly form of a policy spec such as ppo:runs/ppo/x/final.pt."""
+    import re
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", text.replace("ppo:", "ppo-"))
+
+
 def wilson(k, n):
     if n == 0:
         return float("nan"), float("nan")
@@ -119,7 +125,7 @@ def run_games(a):
            "extra_end_games": int(sum(r["n_ends"] > a.n_ends for r in res)),
            "seconds": round(time.time() - t0, 1)}
     os.makedirs(a.out, exist_ok=True)
-    name = f"game_{a.a}_vs_{a.b}_{a.rule}_s{a.seed}".replace(":", "_").replace("/", "_").replace("\\", "_")
+    name = safe_name(f"game_{a.a}_vs_{a.b}_{a.rule}_s{a.seed}")
     with open(os.path.join(a.out, name + ".json"), "w", encoding="utf-8") as f:
         json.dump({**out, "diff_a": d.tolist()}, f, ensure_ascii=False, indent=1)
     for r in res[:a.logs]:
@@ -179,7 +185,7 @@ def main():
            "fouls_per_end": round(float(np.mean([r["fouls"] for r in res])), 4),
            "seconds": round(time.time() - t0, 1)}
     os.makedirs(a.out, exist_ok=True)
-    name = f"{a.a}_vs_{a.b}_{a.rule}_s{a.seed}"
+    name = safe_name(f"{a.a}_vs_{a.b}_{a.rule}_s{a.seed}")
     with open(os.path.join(a.out, name + ".json"), "w", encoding="utf-8") as f:
         json.dump({**out, "scores_a": sc}, f, ensure_ascii=False, indent=1)
     if a.logs:
