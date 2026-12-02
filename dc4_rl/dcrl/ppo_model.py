@@ -5,7 +5,9 @@ Discrete choice d = (spin, kind, cell):
   kind  : 0 = stop at the target (draw / guard), 1 = pass the target with some speed (hit)
   cell  : 9 x 9 grid of target points over the play area (GRID_X x GRID_Y)
 Continuous part u (4 numbers, Gaussian, one mean vector per discrete choice):
-  u0, u1 : offset of the target inside the cell (+-HALF_CELL after clipping to [-1, 1])
+  u0, u1 : offset of the target inside the cell: -1 .. 0 .. +1 maps to the midpoint with the
+           previous grid point .. the grid point .. the midpoint with the next grid point, so
+           neighbouring cells meet and every point of the area can be aimed at
   u2     : speed at the target for a hit (0.5 .. 3.8); not used (masked) for kind = 0
   u3     : |angular velocity| (pi/6 .. pi/2)
 log pi(a|s) = log p(d|s) + sum_j mask_j * log N(u_j | mu_j(s, d), sigma_j)
@@ -24,7 +26,16 @@ from .features import OBS_DIM
 
 GRID_X = np.linspace(-2.0, 2.0, 9)
 GRID_Y = np.array([33.0, 34.0, 35.0, 36.0, 36.9, 37.6, 38.4, 39.2, 40.0])
-HALF_CELL = 0.25
+
+
+def _half_widths(g):
+    """Distance from each grid point to the midpoint with its lower / upper neighbour."""
+    d = np.diff(g) / 2
+    return np.concatenate([[d[0]], d]), np.concatenate([d, [d[-1]]])
+
+
+X_LO, X_HI = _half_widths(GRID_X)
+Y_LO, Y_HI = _half_widths(GRID_Y)
 N_CELL = len(GRID_X) * len(GRID_Y)
 N_DISC = 2 * 2 * N_CELL
 N_CONT = 4
@@ -36,8 +47,8 @@ def decode(d: int, u) -> Action:
     kind, cell = divmod(rest, N_CELL)
     ix, iy = divmod(cell, len(GRID_Y))
     c = np.clip(np.asarray(u, np.float64), -1.0, 1.0)
-    tx = GRID_X[ix] + HALF_CELL * c[0]
-    ty = GRID_Y[iy] + HALF_CELL * c[1]
+    tx = GRID_X[ix] + c[0] * (X_HI[ix] if c[0] > 0 else X_LO[ix])
+    ty = GRID_Y[iy] + c[1] * (Y_HI[iy] if c[1] > 0 else Y_LO[iy])
     speed = HIT_SPEED[0] + (c[2] + 1) / 2 * (HIT_SPEED[1] - HIT_SPEED[0]) if kind == 1 else 0.0
     omega = rules.MIN_ABS_OMEGA + (c[3] + 1) / 2 * (rules.MAX_ABS_OMEGA - rules.MIN_ABS_OMEGA)
     return Action(ccw=bool(spin), tx=float(tx), ty=float(ty), target_speed=float(speed), omega_abs=float(omega))

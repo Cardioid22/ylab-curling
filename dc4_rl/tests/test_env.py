@@ -54,6 +54,21 @@ def test_full_end_random():
         assert st.shot == 16 and r is not None and r[0] == -r[1]
 
 
+def test_action_grid_covers_area():
+    """Every target in the aiming area can be reached by some cell + offset (no gaps between cells)."""
+    from dcrl.ppo_model import GRID_X, GRID_Y, N_CELL, decode
+    xs, ys = [], []
+    for cell in range(N_CELL):
+        for c in np.linspace(-1, 1, 41):
+            a = decode(cell, [c, c, 0.0, 0.0])            # spin cw, stop
+            xs.append(a.tx); ys.append(a.ty)
+    xs, ys = np.unique(np.round(xs, 4)), np.unique(np.round(ys, 4))
+    assert np.max(np.diff(ys)) < 0.06 and np.max(np.diff(xs)) < 0.06
+    assert ys.min() <= GRID_Y[0] and ys.max() >= GRID_Y[-1]
+    a = decode(0, [0, 0, 0, 0])
+    assert (a.tx, a.ty) == (GRID_X[0], GRID_Y[0])        # u = 0 aims at the grid point itself
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
