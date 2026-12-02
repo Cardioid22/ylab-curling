@@ -89,7 +89,7 @@ def main():
 
     for ax in axs[0]:
         top = ax.secondary_xaxis("top", functions=(lambda x: x * ends_per_iter / 1000, lambda e: e * 1000 / ends_per_iter))
-        top.set_xlabel("累計エンド数 (千)", fontsize=8, color=INK2)
+        top.set_xlabel(r"累計エンド数 [$\times 10^3$]", fontsize=8, color=INK2)
         top.tick_params(colors=INK2, labelsize=8)
     fig.suptitle(f"{os.path.basename(os.path.normpath(a.run))}  (1 回の更新 = {ends_per_iter} エンド, commit {str(cfg.get('git_commit'))[:7]})",
                  fontsize=11, color=INK, x=0.01, ha="left")
