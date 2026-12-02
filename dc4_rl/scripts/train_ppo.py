@@ -13,6 +13,10 @@ Each iteration:
      control experiments and CleanRL's continuous PPO; see REFERENCES.md.
      A warning is printed (and written to metrics.csv) when the clip fraction or the approximate
      KL of an update exceeds --warn-clipfrac / --warn-kl.
+Target-score players (--target-score k): the reward becomes -|R - k| (R = end score seen from the
+learner), e.g. k = 0 for a player that tries to finish the end 0-0. Such a player is trained
+against fixed opponents (--opponents, --opp-fixed 1.0) rather than against itself.
+
 Every `eval-every` iterations the greedy policy is evaluated with scripts/evaluate.py's protocol
 against the random and heuristic baselines. Everything needed to reproduce a run (config, git
 commit, seeds) is written to runs/ppo/<name>/.
@@ -33,7 +37,7 @@ import torch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
-from dcrl import rules  # noqa: E402
+from dcrl import policies, rules  # noqa: E402
 from dcrl.env import EndEnv  # noqa: E402
 from dcrl.features import observe  # noqa: E402
 from dcrl.ppo_model import N_CONT, ActorCritic, decode  # noqa: E402
@@ -54,9 +58,14 @@ def load_model(path: str, hidden: int) -> ActorCritic:
 
 def rollout(job):
     """Play n ends. Returns training samples of the learner and per-end statistics."""
-    cur_path, opp_path, hidden, n_ends, seed, rule, lam = job
+    cur_path, opp_spec, hidden, n_ends, seed, rule, lam, target = job
     model = load_model(cur_path, hidden)
-    opp = load_model(opp_path, hidden) if opp_path else None
+    opp_model = opp_policy = None
+    if opp_spec and opp_spec.startswith("snapshot:"):
+        opp_model = load_model(opp_spec[len("snapshot:"):], hidden)
+    elif opp_spec:
+        opp_policy = policies.make(opp_spec)
+    opp = opp_model or opp_policy
     rng = np.random.default_rng(seed)
     env = EndEnv(seed=int(rng.integers(2**31)))
     buf = {k: [] for k in ("obs", "d", "u", "logp", "v", "adv", "ret")}
@@ -71,10 +80,13 @@ def rollout(job):
         while not st.done:
             team = st.to_move
             trained = opp is None or team == learner
-            m = model if trained else opp
             obs = observe(st)
-            d, u, logp, v = m.act(obs, rng)
-            st, r, info = env.step(*decode(d, u).velocity())
+            if trained or opp_model is not None:
+                d, u, logp, v = (model if trained else opp_model).act(obs, rng)
+                action = decode(d, u)
+            else:
+                action, _ = opp_policy(st, rng)
+            st, r, info = env.step(*action.velocity())
             fouls += int(info["foul"])
             if trained:
                 traj[team].append((obs, d, u, logp, v))
@@ -83,7 +95,7 @@ def rollout(job):
                 continue
             vals = np.array([s[4] for s in steps] + [0.0], np.float32)
             rew = np.zeros(len(steps), np.float32)
-            rew[-1] = r[team]
+            rew[-1] = r[team] if target is None else -abs(float(r[team]) - target)
             adv = np.zeros(len(steps), np.float32)
             last = 0.0
             for t in reversed(range(len(steps))):
@@ -94,7 +106,8 @@ def rollout(job):
                 buf["obs"].append(s[0]); buf["d"].append(s[1]); buf["u"].append(s[2])
                 buf["logp"].append(s[3]); buf["v"].append(s[4])
                 buf["adv"].append(adv[t]); buf["ret"].append(adv[t] + vals[t])
-        stats.append({"vs_past": opp is not None, "score_team0": float(r[0]), "hammer": hammer,
+        kind = "self" if opp is None else ("past" if opp_model is not None else "fixed")
+        stats.append({"kind": kind, "vs_past": kind == "past", "score_team0": float(r[0]), "hammer": hammer,
                       "learner": learner, "fouls": fouls})
     return {k: np.array(v) for k, v in buf.items()}, stats
 
@@ -126,6 +139,9 @@ def main():
     ap.add_argument("--lam", type=float, default=0.95)
     ap.add_argument("--max-grad-norm", type=float, default=0.5)
     ap.add_argument("--opp-past", type=float, default=0.2, help="fraction of ends against past snapshots")
+    ap.add_argument("--opponents", default="", help="comma separated fixed opponents: heuristic, random, ppo:<path> (globs ok)")
+    ap.add_argument("--opp-fixed", type=float, default=0.0, help="fraction of ends against the fixed opponents")
+    ap.add_argument("--target-score", type=float, default=None, help="reward -|R - k| instead of R")
     ap.add_argument("--snapshot-every", type=int, default=10)
     ap.add_argument("--eval-every", type=int, default=10)
     ap.add_argument("--eval-ends", type=int, default=200)
@@ -147,15 +163,28 @@ def main():
     optim = torch.optim.Adam(model.parameters(), lr=a.lr, eps=1e-5)
     cur_path = os.path.abspath(os.path.join(out, "current.pt"))
     snapshots: list[str] = []
+    import glob
+    fixed = []
+    for spec in [x.strip() for x in a.opponents.split(",") if x.strip()]:
+        if spec.startswith("ppo:") and any(ch in spec for ch in "*?["):
+            fixed += [f"ppo:{p}:sample" for p in sorted(glob.glob(spec[4:]))]
+        else:
+            fixed.append(spec)
+    if a.opp_fixed > 0 and not fixed:
+        raise SystemExit("--opp-fixed > 0 needs --opponents")
+    with open(os.path.join(out, "opponents.json"), "w", encoding="utf-8") as f:
+        json.dump(fixed, f, indent=1)
 
     def save(path, it):
         torch.save({"state_dict": model.state_dict(), "hidden": a.hidden, "iter": it}, path)
 
     import evaluate as ev  # scripts/evaluate.py (same directory)
     log_path = os.path.join(out, "metrics.csv")
-    fields = ["iter", "ends_total", "shots_total", "samples", "seconds", "self_score_hammer", "vs_past_score", "fouls_per_end", "entropy",
+    fields = ["iter", "ends_total", "shots_total", "samples", "seconds", "self_score_hammer", "vs_past_score",
+              "vs_fixed_score", "vs_fixed_abs", "vs_fixed_blank", "fouls_per_end", "entropy",
               "approx_kl", "clipfrac", "value_loss", "explained_var", "std_mean",
-              "eval_random", "eval_random_ci", "eval_heuristic", "eval_heuristic_ci", "warning"]
+              "eval_random", "eval_random_ci", "eval_heuristic", "eval_heuristic_ci",
+              "eval_random_blank", "eval_heuristic_blank", "warning"]
     with open(log_path, "w", newline="") as f:
         csv.writer(f).writerow(fields)
 
@@ -167,8 +196,15 @@ def main():
             n_jobs = max(1, a.ends_per_iter // a.ends_per_job)
             jobs = []
             for _ in range(n_jobs):
-                opp = snapshots[int(rng.integers(len(snapshots)))] if snapshots and rng.random() < a.opp_past else None
-                jobs.append((cur_path, opp, a.hidden, a.ends_per_job, int(rng.integers(2**31)), a.rule, a.lam))
+                x = rng.random()
+                if fixed and x < a.opp_fixed:
+                    opp = fixed[int(rng.integers(len(fixed)))]
+                elif snapshots and x < a.opp_fixed + a.opp_past:
+                    opp = "snapshot:" + snapshots[int(rng.integers(len(snapshots)))]
+                else:
+                    opp = None
+                jobs.append((cur_path, opp, a.hidden, a.ends_per_job, int(rng.integers(2**31)), a.rule, a.lam,
+                             a.target_score))
             results = list(pool.map(rollout, jobs))
             data = {k: np.concatenate([r[0][k] for r in results]) for k in results[0][0]}
             stats = [s for r in results for s in r[1]]
@@ -200,13 +236,17 @@ def main():
                         vls.append(vl.item()); ents.append(ent.mean().item())
             ev_var = float(1 - np.var(data["ret"] - data["v"]) / (np.var(data["ret"]) + 1e-8))
 
-            selfplay = [s for s in stats if not s["vs_past"]]
+            selfplay = [s for s in stats if s["kind"] == "self"]
+            fx = [s["score_team0"] if s["learner"] == 0 else -s["score_team0"] for s in stats if s["kind"] == "fixed"]
             hammer_view = [s["score_team0"] if s["hammer"] == 0 else -s["score_team0"] for s in selfplay]
             past = [s["score_team0"] if s["learner"] == 0 else -s["score_team0"] for s in stats if s["vs_past"]]
             row = {"iter": it, "ends_total": ends_total, "shots_total": shots_total, "samples": n,
                    "seconds": round(time.time() - t0, 1),
                    "self_score_hammer": round(float(np.mean(hammer_view)), 3) if hammer_view else "",
                    "vs_past_score": round(float(np.mean(past)), 3) if past else "",
+                   "vs_fixed_score": round(float(np.mean(fx)), 3) if fx else "",
+                   "vs_fixed_abs": round(float(np.mean(np.abs(fx))), 3) if fx else "",
+                   "vs_fixed_blank": round(float(np.mean(np.array(fx) == 0)), 3) if fx else "",
                    "fouls_per_end": round(float(np.mean([s["fouls"] for s in stats])), 3),
                    "entropy": round(float(np.mean(ents)), 3), "approx_kl": round(float(np.mean(kls)), 4),
                    "clipfrac": round(float(np.mean(clips)), 3), "value_loss": round(float(np.mean(vls)), 3),
@@ -234,6 +274,7 @@ def main():
                     sc = [r["score_a"] for r in pool.map(ev.play_end, jobs, chunksize=8)]
                     m, h = ev.ci95(sc)
                     row[f"eval_{b}"] = round(m, 3); row[f"eval_{b}_ci"] = round(h, 3)
+                    row[f"eval_{b}_blank"] = round(float(np.mean(np.array(sc) == 0)), 3)
             row["seconds"] = round(time.time() - t0, 1)
             with open(log_path, "a", newline="") as f:
                 csv.DictWriter(f, fieldnames=fields).writerow(row)
