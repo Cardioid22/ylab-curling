@@ -88,14 +88,29 @@ def server(args):
     d = dict(np.load(os.path.join(args.dir, "cases.npz")))   # materialise once (npz reads lazily)
     sim = StoneSimulator()
     out_pos = []
-    for i in range(len(d["shot"])):
+    n = len(d["shot"])
+    lo, hi = args.start, (n if args.stop < 0 else min(args.stop, n))
+    import time
+    t0 = time.time()
+    for i in range(lo, hi):
+        if (i - lo) % 500 == 0:
+            print(f"  {i - lo}/{hi - lo}  {time.time() - t0:.0f}s", flush=True)
         flat = np.where(d["present"][i][:, None], d["pos"][i], 0.0).reshape(-1).astype(np.float64)
         vx, vy, w = (float(x) for x in d["v"][i])
         shot = int(d["shot"][i])
         res, _ = sim.simulator(flat, shot, vx, vy, w, int(d["team"][i]), shot // 2, int(d["rule"][i]))
         out_pos.append(np.asarray(res).reshape(16, 2))
-    np.savez(os.path.join(args.dir, "server.npz"), pos=np.array(out_pos))
-    print("server cases:", len(out_pos))
+    name = "server.npz" if (lo, hi) == (0, n) else f"server_{lo}_{hi}.npz"
+    np.savez(os.path.join(args.dir, name), pos=np.array(out_pos))
+    print("server cases:", len(out_pos), "->", name)
+
+
+def merge(args):
+    import glob
+    parts = sorted(glob.glob(os.path.join(args.dir, "server_*_*.npz")), key=lambda p: int(p.split("_")[-2]))
+    pos = np.concatenate([np.load(p)["pos"] for p in parts])
+    np.savez(os.path.join(args.dir, "server.npz"), pos=pos)
+    print("merged", [os.path.basename(p) for p in parts], "->", len(pos))
 
 
 def compare(args):
@@ -127,11 +142,13 @@ def compare(args):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["make", "server", "compare"])
+    ap.add_argument("mode", choices=["make", "server", "merge", "compare"])
+    ap.add_argument("--start", type=int, default=0)
+    ap.add_argument("--stop", type=int, default=-1)
     ap.add_argument("--n", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="runs/verify")
     ap.add_argument("--dir", default="runs/verify")
     ap.add_argument("--tol", type=float, default=0.001)
     args = ap.parse_args()
-    {"make": make, "server": server, "compare": compare}[args.mode](args)
+    {"make": make, "server": server, "merge": merge, "compare": compare}[args.mode](args)
