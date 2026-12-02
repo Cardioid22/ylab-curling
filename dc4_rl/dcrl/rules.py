@@ -14,6 +14,7 @@ against it (tests/verify_server_sim.py, 2026-12):
   - free guard zone: a foul only when an opponent's guard is REMOVED from play
     (moving it out of the zone is allowed; same as DigitalCurling3, unlike the
     core header free_guard_zone.hpp)
+  - free guard zone = outside the house with the stone centre short of the tee line
   - no-tick: the free guard zone rule above AND the no-tick condition
   - on a foul the board returns to the pre-shot state and the delivered stone is removed
 
@@ -69,7 +70,9 @@ def _in_house(p) -> bool:
 
 
 def _in_fgz(p) -> bool:
-    return (not _in_house(p)) and p[1] + STONE_RADIUS < TEE_Y
+    # DC4 server: outside the house and the stone CENTRE short of the tee line
+    # (the core header free_guard_zone.hpp uses the front edge; 1500 boundary cases decided this)
+    return (not _in_house(p)) and p[1] < TEE_Y
 
 
 def _on_center_line(p) -> bool:
