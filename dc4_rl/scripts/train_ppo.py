@@ -9,6 +9,9 @@ Each iteration:
   2. advantages: GAE over each team's own decisions in the end (gamma = 1, lambda = `lam`);
      the only reward is the end score seen from that team, at its last decision.
   3. PPO update (clip, value loss, entropy bonus on the discrete choice only), Adam.
+     --anneal-lr: the learning rate decreases linearly from --lr to 0 over the run.
+     --target-kl: the remaining minibatch steps of an update are skipped once the approximate KL
+     of a minibatch exceeds this value (as in CleanRL's target_kl).
      The continuous part gets no entropy bonus (--ent-cont 0), as in the PPO paper's continuous
      control experiments and CleanRL's continuous PPO; see REFERENCES.md.
      A warning is printed (and written to metrics.csv) when the clip fraction or the approximate
@@ -128,6 +131,8 @@ def main():
     ap.add_argument("--workers", type=int, default=os.cpu_count())
     ap.add_argument("--hidden", type=int, default=256)
     ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--anneal-lr", action="store_true", help="decrease the learning rate linearly to 0")
+    ap.add_argument("--target-kl", type=float, default=None, help="stop the update's minibatch steps above this KL")
     ap.add_argument("--epochs", type=int, default=4)
     ap.add_argument("--minibatch", type=int, default=1024)
     ap.add_argument("--clip", type=float, default=0.2)
@@ -180,7 +185,7 @@ def main():
 
     import evaluate as ev  # scripts/evaluate.py (same directory)
     log_path = os.path.join(out, "metrics.csv")
-    fields = ["iter", "ends_total", "shots_total", "samples", "seconds", "self_score_hammer", "vs_past_score",
+    fields = ["iter", "ends_total", "shots_total", "samples", "seconds", "lr", "grad_steps", "self_score_hammer", "vs_past_score",
               "vs_fixed_score", "vs_fixed_abs", "vs_fixed_blank", "fouls_per_end", "entropy",
               "approx_kl", "clipfrac", "value_loss", "explained_var", "std_mean",
               "eval_random", "eval_random_ci", "eval_heuristic", "eval_heuristic_ci",
@@ -217,8 +222,14 @@ def main():
             ret = torch.as_tensor(data["ret"]).float(); old_v = torch.as_tensor(data["v"]).float()
             adv_n = (adv - adv.mean()) / (adv.std() + 1e-8)
             n = len(d)
+            lr_now = a.lr * (1.0 - (it - 1) / a.iters) if a.anneal_lr else a.lr
+            for g in optim.param_groups:
+                g["lr"] = lr_now
             kls, clips, vls, ents = [], [], [], []
+            steps_done, stopped_early = 0, False
             for _ in range(a.epochs):
+                if stopped_early:
+                    break
                 perm = torch.randperm(n)
                 for s in range(0, n, a.minibatch):
                     idx = perm[s:s + a.minibatch]
@@ -230,10 +241,14 @@ def main():
                     optim.zero_grad(); loss.backward()
                     torch.nn.utils.clip_grad_norm_(model.parameters(), a.max_grad_norm)
                     optim.step()
+                    steps_done += 1
                     with torch.no_grad():
                         kls.append(((ratio - 1) - (logp - old_logp[idx])).mean().item())
                         clips.append(((ratio - 1).abs() > a.clip).float().mean().item())
                         vls.append(vl.item()); ents.append(ent.mean().item())
+                    if a.target_kl is not None and kls[-1] > a.target_kl:
+                        stopped_early = True
+                        break
             ev_var = float(1 - np.var(data["ret"] - data["v"]) / (np.var(data["ret"]) + 1e-8))
 
             selfplay = [s for s in stats if s["kind"] == "self"]
@@ -241,7 +256,7 @@ def main():
             hammer_view = [s["score_team0"] if s["hammer"] == 0 else -s["score_team0"] for s in selfplay]
             past = [s["score_team0"] if s["learner"] == 0 else -s["score_team0"] for s in stats if s["vs_past"]]
             row = {"iter": it, "ends_total": ends_total, "shots_total": shots_total, "samples": n,
-                   "seconds": round(time.time() - t0, 1),
+                   "seconds": round(time.time() - t0, 1), "lr": f"{lr_now:.3g}", "grad_steps": steps_done,
                    "self_score_hammer": round(float(np.mean(hammer_view)), 3) if hammer_view else "",
                    "vs_past_score": round(float(np.mean(past)), 3) if past else "",
                    "vs_fixed_score": round(float(np.mean(fx)), 3) if fx else "",
