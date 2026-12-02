@@ -85,8 +85,12 @@ class ActorCritic(nn.Module):
         mu_d = mu[torch.arange(d.shape[0]), d]
         std = self.log_std.exp()
         lp_u = (-0.5 * ((u - mu_d) / std) ** 2 - self.log_std - 0.5 * math.log(2 * math.pi)) * cont_mask(d)
-        ent = torch.distributions.Categorical(logits=logits).entropy() + (0.5 + 0.5 * math.log(2 * math.pi) + self.log_std).sum()
+        ent = torch.distributions.Categorical(logits=logits).entropy()          # discrete part only
         return logp_d + lp_u.sum(-1), ent, v
+
+    def gaussian_entropy(self):
+        """Entropy of the continuous part (state independent); not used in the loss by default."""
+        return (0.5 + 0.5 * math.log(2 * math.pi) + self.log_std).sum()
 
     @torch.no_grad()
     def act(self, obs: np.ndarray, rng: np.random.Generator, greedy: bool = False):

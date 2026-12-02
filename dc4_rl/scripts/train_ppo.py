@@ -8,7 +8,11 @@ Each iteration:
      otherwise both teams use the current policy and both teams' moves are trained on.
   2. advantages: GAE over each team's own decisions in the end (gamma = 1, lambda = `lam`);
      the only reward is the end score seen from that team, at its last decision.
-  3. PPO update (clip, value loss, entropy bonus), Adam.
+  3. PPO update (clip, value loss, entropy bonus on the discrete choice only), Adam.
+     The continuous part gets no entropy bonus (--ent-cont 0), as in the PPO paper's continuous
+     control experiments and CleanRL's continuous PPO; see REFERENCES.md.
+     A warning is printed (and written to metrics.csv) when the clip fraction or the approximate
+     KL of an update exceeds --warn-clipfrac / --warn-kl.
 Every `eval-every` iterations the greedy policy is evaluated with scripts/evaluate.py's protocol
 against the random and heuristic baselines. Everything needed to reproduce a run (config, git
 commit, seeds) is written to runs/ppo/<name>/.
@@ -114,7 +118,10 @@ def main():
     ap.add_argument("--epochs", type=int, default=4)
     ap.add_argument("--minibatch", type=int, default=1024)
     ap.add_argument("--clip", type=float, default=0.2)
-    ap.add_argument("--ent", type=float, default=0.01)
+    ap.add_argument("--ent", type=float, default=0.01, help="entropy coefficient for the discrete choice")
+    ap.add_argument("--ent-cont", type=float, default=0.0, help="entropy coefficient for the continuous part")
+    ap.add_argument("--warn-clipfrac", type=float, default=0.3)
+    ap.add_argument("--warn-kl", type=float, default=0.05)
     ap.add_argument("--vf", type=float, default=0.5)
     ap.add_argument("--lam", type=float, default=0.95)
     ap.add_argument("--max-grad-norm", type=float, default=0.5)
@@ -146,12 +153,13 @@ def main():
 
     import evaluate as ev  # scripts/evaluate.py (same directory)
     log_path = os.path.join(out, "metrics.csv")
-    fields = ["iter", "samples", "seconds", "self_score_hammer", "vs_past_score", "fouls_per_end", "entropy",
+    fields = ["iter", "ends_total", "shots_total", "samples", "seconds", "self_score_hammer", "vs_past_score", "fouls_per_end", "entropy",
               "approx_kl", "clipfrac", "value_loss", "explained_var", "std_mean",
-              "eval_random", "eval_random_ci", "eval_heuristic", "eval_heuristic_ci"]
+              "eval_random", "eval_random_ci", "eval_heuristic", "eval_heuristic_ci", "warning"]
     with open(log_path, "w", newline="") as f:
         csv.writer(f).writerow(fields)
 
+    ends_total = shots_total = 0
     with ProcessPoolExecutor(a.workers) as pool:
         for it in range(1, a.iters + 1):
             t0 = time.time()
@@ -164,6 +172,8 @@ def main():
             results = list(pool.map(rollout, jobs))
             data = {k: np.concatenate([r[0][k] for r in results]) for k in results[0][0]}
             stats = [s for r in results for s in r[1]]
+            ends_total += len(stats)
+            shots_total += len(stats) * rules.SHOTS_PER_END
 
             obs = torch.as_tensor(data["obs"]); d = torch.as_tensor(data["d"]).long()
             u = torch.as_tensor(data["u"]).float().view(-1, N_CONT)
@@ -180,7 +190,7 @@ def main():
                     ratio = (logp - old_logp[idx]).exp()
                     pg = -torch.min(ratio * adv_n[idx], ratio.clamp(1 - a.clip, 1 + a.clip) * adv_n[idx]).mean()
                     vl = 0.5 * ((v - ret[idx]) ** 2).mean()
-                    loss = pg + a.vf * vl - a.ent * ent.mean()
+                    loss = pg + a.vf * vl - a.ent * ent.mean() - a.ent_cont * model.gaussian_entropy()
                     optim.zero_grad(); loss.backward()
                     torch.nn.utils.clip_grad_norm_(model.parameters(), a.max_grad_norm)
                     optim.step()
@@ -193,13 +203,23 @@ def main():
             selfplay = [s for s in stats if not s["vs_past"]]
             hammer_view = [s["score_team0"] if s["hammer"] == 0 else -s["score_team0"] for s in selfplay]
             past = [s["score_team0"] if s["learner"] == 0 else -s["score_team0"] for s in stats if s["vs_past"]]
-            row = {"iter": it, "samples": n, "seconds": round(time.time() - t0, 1),
+            row = {"iter": it, "ends_total": ends_total, "shots_total": shots_total, "samples": n,
+                   "seconds": round(time.time() - t0, 1),
                    "self_score_hammer": round(float(np.mean(hammer_view)), 3) if hammer_view else "",
                    "vs_past_score": round(float(np.mean(past)), 3) if past else "",
                    "fouls_per_end": round(float(np.mean([s["fouls"] for s in stats])), 3),
                    "entropy": round(float(np.mean(ents)), 3), "approx_kl": round(float(np.mean(kls)), 4),
                    "clipfrac": round(float(np.mean(clips)), 3), "value_loss": round(float(np.mean(vls)), 3),
                    "explained_var": round(ev_var, 3), "std_mean": round(float(model.log_std.detach().exp().mean()), 3)}
+
+            warn = []
+            if np.mean(clips) > a.warn_clipfrac:
+                warn.append(f"clipfrac {np.mean(clips):.3f} > {a.warn_clipfrac}")
+            if np.mean(kls) > a.warn_kl:
+                warn.append(f"approx_kl {np.mean(kls):.4f} > {a.warn_kl}")
+            if warn:
+                row["warning"] = "; ".join(warn)
+                print(f"WARNING iter {it}: " + "; ".join(warn) + " (updates may be too large)", flush=True)
 
             if it % a.snapshot_every == 0:
                 p = os.path.abspath(os.path.join(out, "snapshots", f"iter_{it:04d}.pt"))
