@@ -54,8 +54,41 @@ class HeuristicPolicy:
         return Action(spin, *BUTTON), {"kind": "draw"}
 
 
+class PPOPolicy:
+    """Trained PPO policy. Name format: "ppo:<checkpoint path>[:sample]" (greedy by default)."""
+    _models: dict = {}
+
+    def __init__(self, path: str, greedy: bool = True):
+        import os
+        import torch
+        from .ppo_model import ActorCritic
+        key = (path, os.path.getmtime(path))
+        if key not in PPOPolicy._models:
+            torch.set_num_threads(1)
+            ck = torch.load(path, map_location="cpu")
+            m = ActorCritic(ck.get("hidden", 256))
+            m.load_state_dict(ck["state_dict"])
+            m.eval()
+            PPOPolicy._models[key] = m
+        self.model = PPOPolicy._models[key]
+        self.greedy = greedy
+        self.name = "ppo"
+
+    def __call__(self, st, rng):
+        from .features import observe
+        from .ppo_model import decode
+        d, u, logp, v = self.model.act(observe(st), rng, greedy=self.greedy)
+        return decode(d, u), {"kind": "ppo", "d": int(d), "value": round(v, 3)}
+
+
 POLICIES = {"random": RandomPolicy, "heuristic": HeuristicPolicy}
 
 
 def make(name: str):
+    if name.startswith("ppo:"):
+        spec = name[4:]
+        greedy = True
+        if spec.endswith(":sample"):
+            spec, greedy = spec[: -len(":sample")], False
+        return PPOPolicy(spec, greedy)
     return POLICIES[name]()

@@ -1,6 +1,7 @@
 """Fast path vs plain official simulator: results must be bit-identical.
 
 python tests/verify_fast_path.py --n 3000
+python tests/verify_fast_path.py --calc 20000     # inverse model (CalculateShot) only
 Random boards (0..14 stones), draws / guards / hits with random spin and |omega|,
 compares final positions, presence, step counts and recorded trajectories, and reports the speed-up.
 """
@@ -22,8 +23,11 @@ def main():
     ap.add_argument("--n", type=int, default=3000)
     ap.add_argument("--seed", type=int, default=3)
     ap.add_argument("--traj-every", type=int, default=7, help="check trajectories on every k-th case")
+    ap.add_argument("--calc", type=int, default=0, help="compare the inverse model on this many inputs instead")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
+    if a.calc:
+        return check_calc(a.calc, rng)
     cases = []
     while len(cases) < a.n:
         shot = int(rng.integers(16)); team = int(rng.integers(2)); thrown = team * 8 + shot // 2
@@ -59,6 +63,30 @@ def main():
     for k, err, pres in bad[:10]:
         print(f"  case {k}: max position diff {err * 1000:.4f} mm, presence equal {pres}")
     print(f"time per shot: plain {t_slow / n * 1000:.2f} ms, fast {t_fast / n * 1000:.2f} ms, speed-up x{t_slow / t_fast:.1f}")
+    sys.exit(1 if bad else 0)
+
+
+def check_calc(n, rng):
+    def call(args, fast):
+        try:
+            return dcsim.calculate_shot(*args, fast=fast)
+        except ValueError as e:
+            return ("error", str(e))
+    bad = errors = nans = 0
+    tf = ts = 0.0
+    for _ in range(n):
+        args = (float(rng.uniform(-2.6, 2.6)), float(rng.uniform(-1.0, 42.0)),
+                float(rng.choice([0.0, rng.uniform(0, 4.5)])), bool(rng.integers(2)))
+        t = time.perf_counter(); f = call(args, True); tf += time.perf_counter() - t
+        t = time.perf_counter(); s = call(args, False); ts += time.perf_counter() - t
+        errors += f[0] == "error"
+        if f[0] == "error" or s[0] == "error":
+            bad += f != s
+        else:   # targets closer than ~30 m give NaN in the official fit (log of a negative); NaN == NaN here
+            nans += bool(np.isnan(f).any())
+            bad += not np.array_equal(np.array(f), np.array(s), equal_nan=True)
+    print(f"inverse model: {n} inputs ({errors} rejected, {nans} NaN in both), different {bad}; "
+          f"official {ts / n * 1000:.2f} ms, fast {tf / n * 1000:.3f} ms")
     sys.exit(1 if bad else 0)
 
 

@@ -97,6 +97,79 @@ inline void FastStep(b2Vec2& c, float& a, b2Vec2& v, float& w, float dt) {
     a += dt * w;
 }
 
+// Copy of SimulatorFCV1::CalculateShot (official inverse model) in which the single-stone run
+// uses FastStep instead of a Box2D world. Bit-identical to the official function
+// (tests/verify_fast_path.py --calc).
+dc::moves::Shot CalculateShotFast(dc::Vector2 const& target_position, float const target_speed,
+                                  float const shot_angular_velocity) {
+    using dc::Vector2;
+
+    if (target_speed < 0.f)
+        throw std::invalid_argument("SimulatorFCV1::CalculateShot: target_speed must be non-negative.");
+    if (target_speed > 4.f)
+        throw std::invalid_argument("SimulatorFCV1::CalculateShot: target_speed is too large.");
+
+    auto const target_r = target_position.Length();
+    if (target_r < 0.1f)
+        throw std::invalid_argument("SimulatorFCV1::CalculateShot: target_position is too close to the origin.");
+
+    float const v0_speed = [target_r, target_speed] {
+        if (target_speed <= 0.05f) {
+            float constexpr kC0[] = { 0.0005048122574925176,0.2756242531609261 };
+            float constexpr kC1[] = { 0.00046669575066030805,-29.898958358378636,-0.0014030973174948508 };
+            float constexpr kC2[] = { 0.13968687866736632,0.41120940058777616 };
+
+            float const c0 = kC0[0] * target_r + kC0[1];
+            float const c1 = -kC1[0] * std::log(target_r + kC1[1]) + kC1[2];
+            float const c2 = kC2[0] * target_r + kC2[1];
+
+            return std::sqrt(c0 * target_speed * target_speed + c1 * target_speed + c2);
+        } else if (target_speed <= 1.f) {
+            float constexpr kC0[] = { -0.0014309170115803444,0.9858457898438147 };
+            float constexpr kC1[] = { -0.0008339331735471273,-29.86751291726946,-0.19811799977982522 };
+            float constexpr kC2[] = { 0.13967323742978,0.42816312110477517 };
+
+            float const c0 = kC0[0] * target_r + kC0[1];
+            float const c1 = -kC1[0] * std::log(target_r + kC1[1]) + kC1[2];
+            float const c2 = kC2[0] * target_r + kC2[1];
+
+            return std::sqrt(c0 * target_speed * target_speed + c1 * target_speed + c2);
+        } else {
+            float constexpr kC0[] = { 1.0833113118071224e-06,-0.00012132851917870833,0.004578093297561233,0.9767006869364527 };
+            float constexpr kC1[] = { 0.07950648211492622,-8.228225657195706,-0.05601306077702578 };
+            float constexpr kC2[] = { 0.14140440186382008,0.3875782508767419 };
+
+            float const c0 = kC0[0] * target_r * target_r * target_r + kC0[1] * target_r * target_r + kC0[2] * target_r + kC0[3];
+            float const c1 = -kC1[0] * std::log(target_r + kC1[1]) + kC1[2];
+            float const c2 = kC2[0] * target_r + kC2[1];
+
+            return std::sqrt(c0 * target_speed * target_speed + c1 * target_speed + c2);
+        }
+    }();
+
+    if (target_speed >= v0_speed)
+        throw std::invalid_argument("SimulatorFCV1::CalculateShot: target_speed is too large for the target_position.");
+
+    float angular_velocity = acos(-1.0) / 2.0 * (shot_angular_velocity > 0 ? 1 : -1);
+    Vector2 const delta = [angular_velocity, v0_speed, target_speed] {
+        b2Vec2 c(0.f, 0.f), v(0.f, v0_speed);
+        float a = 0.f, w = angular_velocity;
+        constexpr float kDt = 0.001f;   // SimulatorFCV1Factory default
+        while (v.LengthSquared() > std::numeric_limits<float>::epsilon()
+               || w > std::numeric_limits<float>::epsilon()) {
+            auto const speed = std::hypot(v.x, v.y);
+            if (speed <= target_speed) return Vector2(c.x, c.y);
+            FastStep(c, a, v, w, kDt);
+        }
+        return Vector2(c.x, c.y);
+    }();
+
+    float const delta_angle = std::atan2(delta.x, delta.y);
+    float const target_angle = std::atan2(target_position.y, target_position.x);
+    float const v0_angle = target_angle + delta_angle;
+    return dc::moves::Shot { v0_speed, angular_velocity, v0_angle };
+}
+
 class Engine {
 public:
     // A fresh simulator (Box2D world) is created for every shot: a reused world keeps broad-phase
@@ -298,12 +371,16 @@ py::tuple simulate_batch(FArr pos, BArr present, py::array_t<int, py::array::c_s
 
 // Official inverse model: the shot that passes target_position with target_speed.
 // Returns (vx, vy, omega) in simulator convention. spin_ccw: true -> counter-clockwise.
-py::tuple calculate_shot(float target_x, float target_y, float target_speed, bool spin_ccw) {
-    sims::SimulatorFCV1Factory factory;
-    auto base = factory.CreateSimulator();
-    auto* fcv1 = static_cast<sims::SimulatorFCV1*>(base.get());
+py::tuple calculate_shot(float target_x, float target_y, float target_speed, bool spin_ccw, bool fast) {
     float const omega = spin_ccw ? 1.f : -1.f;
-    auto shot = fcv1->CalculateShot(dc::Vector2(target_x, target_y), target_speed, omega);
+    dc::moves::Shot shot;
+    if (fast) {
+        shot = CalculateShotFast(dc::Vector2(target_x, target_y), target_speed, omega);
+    } else {
+        thread_local std::unique_ptr<sims::ISimulator> base;
+        if (!base) base = sims::SimulatorFCV1Factory().CreateSimulator();
+        shot = static_cast<sims::SimulatorFCV1*>(base.get())->CalculateShot(dc::Vector2(target_x, target_y), target_speed, omega);
+    }
     auto v = shot.ToVector2();
     return py::make_tuple(v.x, v.y, shot.angular_velocity);
 }
@@ -325,5 +402,5 @@ PYBIND11_MODULE(dcsim, m) {
     m.def("simulate_batch", &simulate_batch, py::arg("pos"), py::arg("present"), py::arg("shooter"),
           py::arg("shot"), py::arg("n_threads") = 0, py::arg("seconds_per_frame") = 0.001f, py::arg("fast") = true);
     m.def("calculate_shot", &calculate_shot, py::arg("target_x"), py::arg("target_y"),
-          py::arg("target_speed"), py::arg("spin_ccw"));
+          py::arg("target_speed"), py::arg("spin_ccw"), py::arg("fast") = true);
 }
