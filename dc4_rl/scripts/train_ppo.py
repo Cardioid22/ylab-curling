@@ -144,7 +144,7 @@ def main():
     ap.add_argument("--lam", type=float, default=0.95)
     ap.add_argument("--max-grad-norm", type=float, default=0.5)
     ap.add_argument("--opp-past", type=float, default=0.2, help="fraction of ends against past snapshots")
-    ap.add_argument("--opponents", default="", help="comma separated fixed opponents: heuristic, random, ppo:<path> (globs ok)")
+    ap.add_argument("--opponents", default="", help="comma separated groups of fixed opponents: heuristic, random, ppo:<path> (a glob is one group); group uniform, then member uniform")
     ap.add_argument("--opp-fixed", type=float, default=0.0, help="fraction of ends against the fixed opponents")
     ap.add_argument("--target-score", type=float, default=None, help="reward -|R - k| instead of R")
     ap.add_argument("--snapshot-every", type=int, default=10)
@@ -169,16 +169,24 @@ def main():
     cur_path = os.path.abspath(os.path.join(out, "current.pt"))
     snapshots: list[str] = []
     import glob
-    fixed = []
+    # Each comma separated entry is one group (a glob expands to the members of its group).
+    # An end against the fixed opponents picks a group uniformly, then a member uniformly, so a
+    # glob of 50 snapshots does not crowd out a single opponent such as heuristic.
+    # (Before commit 2026-12-03 every expanded file was its own entry: in bear_blank_v1 the
+    # heuristic was 1 of 51 opponents, about 2% of the ends.)
+    fixed: list[list[str]] = []
     for spec in [x.strip() for x in a.opponents.split(",") if x.strip()]:
         if spec.startswith("ppo:") and any(ch in spec for ch in "*?["):
-            fixed += [f"ppo:{p}:sample" for p in sorted(glob.glob(spec[4:]))]
+            members = [f"ppo:{p}:sample" for p in sorted(glob.glob(spec[4:]))]
+            if not members:
+                raise SystemExit(f"no files match {spec}")
+            fixed.append(members)
         else:
-            fixed.append(spec)
+            fixed.append([spec])
     if a.opp_fixed > 0 and not fixed:
         raise SystemExit("--opp-fixed > 0 needs --opponents")
     with open(os.path.join(out, "opponents.json"), "w", encoding="utf-8") as f:
-        json.dump(fixed, f, indent=1)
+        json.dump({"sampling": "group uniform, then member uniform", "groups": fixed}, f, indent=1)
 
     def save(path, it):
         torch.save({"state_dict": model.state_dict(), "hidden": a.hidden, "iter": it}, path)
@@ -203,7 +211,8 @@ def main():
             for _ in range(n_jobs):
                 x = rng.random()
                 if fixed and x < a.opp_fixed:
-                    opp = fixed[int(rng.integers(len(fixed)))]
+                    grp = fixed[int(rng.integers(len(fixed)))]
+                    opp = grp[int(rng.integers(len(grp)))]
                 elif snapshots and x < a.opp_fixed + a.opp_past:
                     opp = "snapshot:" + snapshots[int(rng.integers(len(snapshots)))]
                 else:
