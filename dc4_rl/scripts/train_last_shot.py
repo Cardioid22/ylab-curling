@@ -222,7 +222,7 @@ def main():
         row = {"iter": it, "episodes": episodes, "seconds": round(time.time() - t1, 1), "lr": round(lr_now, 7),
                "reward": round(float(R.mean()), 3), "hit": round(float(hit.mean()), 3),
                "draw_short": round(float(((~hit) & (~inh)).mean()), 3), "entropy": round(float(np.mean(ents)), 3),
-               "std_mean": round(float(model.log_std.exp().mean()), 3), "approx_kl": round(float(np.mean(kls)), 4),
+               "std_mean": round(model.log_std.exp().mean().item(), 3), "approx_kl": round(float(np.mean(kls)), 4),
                "clipfrac": round(float(np.mean(clips)), 3), "value_loss": round(float(np.mean(vls)), 3),
                "explained_var": round(ev_var, 3), "grad_steps": steps}
         if it % a.eval_every == 0 or it == 1 or it == a.iters:
