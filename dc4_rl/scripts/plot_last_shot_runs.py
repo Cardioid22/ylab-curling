@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"]
 GRAY, INK, INK2 = "#8a8a8a", "#191919", "#666666"
-LABELS = {"ls_A_scratch": "A 初期状態から", "ls_B_init_v3": "B v3 から続けて", "ls_C_small_std": "C ぶれ小さめ"}
+LABELS = {"ls_A_scratch": "A 初期状態から", "ls_B_init_v3": "B v3 から続けて", "ls_C_small_std": "C ぶれ小さめ", "ls_A_1500": "A (1500 回まで)"}
 
 
 def style(ax, title):
@@ -56,11 +56,11 @@ def main():
                 axs[0].annotate(f"{lab} {ref[key]:.2f}", (0, ref[key]), xytext=(2, 3), textcoords="offset points",
                                 fontsize=8, color=INK2)
     style(axs[0], "最後の 1 投の損失 (評価 1000 局面, 小さいほど良い, 最善 = 0)")
-    style(axs[1], "ハウスの手前で止まるドローの割合 (評価)")
+    style(axs[1], "ハウスに残らないドローの割合 (評価)")
     axs[0].legend(frameon=False, fontsize=8, loc="upper right")
     axs[1].legend(frameon=False, fontsize=8, loc="upper right")
     for ax in axs:
-        ax.set_xlim(0, max(ax.get_xlim()[1], 330))
+        ax.set_xlim(0, max(ax.get_xlim()[1], 330) * 1.08)
     fig.tight_layout()
     fig.savefig(a.out, dpi=150)
     print(a.out)
