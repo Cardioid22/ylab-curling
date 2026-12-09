@@ -1,0 +1,261 @@
+{
+ "config": {
+  "a": "ppo:runs/ppo/bear_v3/final.pt",
+  "b": "heuristic",
+  "policies": "heuristic,ppo:runs/ppo/bear_v1/final.pt,ppo:runs/ppo/bear_v2/final.pt,ppo:runs/ppo/bear_v3/final.pt",
+  "ends": 1000,
+  "rule": "fgz",
+  "seed": 11,
+  "n1": 8,
+  "n2": 64,
+  "n3": 256,
+  "top": 32,
+  "workers": 32,
+  "threads": 4,
+  "name": "v3_vs_heuristic",
+  "out": "runs/analysis/last_shot",
+  "seconds": 2040.3
+ },
+ "positions_from": "bear_v3 (team0, hammer in even ends) vs heuristic",
+ "all": {
+  "best": {
+   "n": 1000,
+   "mean": 1.632,
+   "ci95": 0.088
+  },
+  "heuristic": {
+   "value": {
+    "n": 1000,
+    "mean": 0.359,
+    "ci95": 0.094
+   },
+   "loss": {
+    "n": 1000,
+    "mean": 1.273,
+    "ci95": 0.061
+   },
+   "loss>=0.5": 0.752,
+   "chose_hit": 0.557
+  },
+  "bear_v1": {
+   "value": {
+    "n": 1000,
+    "mean": 0.121,
+    "ci95": 0.092
+   },
+   "loss": {
+    "n": 1000,
+    "mean": 1.511,
+    "ci95": 0.073
+   },
+   "loss>=0.5": 0.821,
+   "chose_hit": 0.543
+  },
+  "bear_v2": {
+   "value": {
+    "n": 1000,
+    "mean": -0.019,
+    "ci95": 0.095
+   },
+   "loss": {
+    "n": 1000,
+    "mean": 1.651,
+    "ci95": 0.08
+   },
+   "loss>=0.5": 0.83,
+   "chose_hit": 0.406
+  },
+  "bear_v3": {
+   "value": {
+    "n": 1000,
+    "mean": 0.034,
+    "ci95": 0.093
+   },
+   "loss": {
+    "n": 1000,
+    "mean": 1.599,
+    "ci95": 0.078
+   },
+   "loss>=0.5": 0.817,
+   "chose_hit": 0.372
+  },
+  "best_is_hit": 0.654
+ },
+ "hammer=bear_v3": {
+  "best": {
+   "n": 500,
+   "mean": 1.286,
+   "ci95": 0.11
+  },
+  "heuristic": {
+   "value": {
+    "n": 500,
+    "mean": -0.05,
+    "ci95": 0.122
+   },
+   "loss": {
+    "n": 500,
+    "mean": 1.336,
+    "ci95": 0.081
+   },
+   "loss>=0.5": 0.816,
+   "chose_hit": 0.744
+  },
+  "bear_v1": {
+   "value": {
+    "n": 500,
+    "mean": -0.209,
+    "ci95": 0.122
+   },
+   "loss": {
+    "n": 500,
+    "mean": 1.495,
+    "ci95": 0.088
+   },
+   "loss>=0.5": 0.85,
+   "chose_hit": 0.554
+  },
+  "bear_v2": {
+   "value": {
+    "n": 500,
+    "mean": -0.187,
+    "ci95": 0.124
+   },
+   "loss": {
+    "n": 500,
+    "mean": 1.473,
+    "ci95": 0.089
+   },
+   "loss>=0.5": 0.844,
+   "chose_hit": 0.55
+  },
+  "bear_v3": {
+   "value": {
+    "n": 500,
+    "mean": -0.022,
+    "ci95": 0.123
+   },
+   "loss": {
+    "n": 500,
+    "mean": 1.308,
+    "ci95": 0.085
+   },
+   "loss>=0.5": 0.786,
+   "chose_hit": 0.534
+  },
+  "best_is_hit": 0.7
+ },
+ "hammer=heuristic": {
+  "best": {
+   "n": 500,
+   "mean": 1.979,
+   "ci95": 0.132
+  },
+  "heuristic": {
+   "value": {
+    "n": 500,
+    "mean": 0.768,
+    "ci95": 0.135
+   },
+   "loss": {
+    "n": 500,
+    "mean": 1.211,
+    "ci95": 0.092
+   },
+   "loss>=0.5": 0.688,
+   "chose_hit": 0.37
+  },
+  "bear_v1": {
+   "value": {
+    "n": 500,
+    "mean": 0.452,
+    "ci95": 0.131
+   },
+   "loss": {
+    "n": 500,
+    "mean": 1.527,
+    "ci95": 0.117
+   },
+   "loss>=0.5": 0.792,
+   "chose_hit": 0.532
+  },
+  "bear_v2": {
+   "value": {
+    "n": 500,
+    "mean": 0.149,
+    "ci95": 0.142
+   },
+   "loss": {
+    "n": 500,
+    "mean": 1.83,
+    "ci95": 0.131
+   },
+   "loss>=0.5": 0.816,
+   "chose_hit": 0.262
+  },
+  "bear_v3": {
+   "value": {
+    "n": 500,
+    "mean": 0.09,
+    "ci95": 0.14
+   },
+   "loss": {
+    "n": 500,
+    "mean": 1.889,
+    "ci95": 0.126
+   },
+   "loss>=0.5": 0.848,
+   "chose_hit": 0.21
+  },
+  "best_is_hit": 0.608
+ },
+ "loss_by_situation": {
+  "opp_counting": {
+   "n": 557,
+   "best": 1.015,
+   "heuristic": 1.414,
+   "bear_v1": 1.877,
+   "bear_v2": 2.083,
+   "bear_v3": 1.947
+  },
+  "blank_now": {
+   "n": 2,
+   "best": 1.045,
+   "heuristic": 0.182,
+   "bear_v1": 0.047,
+   "bear_v2": 0.045,
+   "bear_v3": 0.045
+  },
+  "own_counting": {
+   "n": 441,
+   "best": 2.414,
+   "heuristic": 1.101,
+   "bear_v1": 1.056,
+   "bear_v2": 1.113,
+   "bear_v3": 1.166
+  }
+ },
+ "value_net": {
+  "bear_v1": {
+   "mae_vs_own_shot": 0.664,
+   "corr_vs_own_shot": 0.813,
+   "mae_vs_best": 1.473,
+   "mean_pred": 0.175,
+   "mean_own": 0.121
+  },
+  "bear_v2": {
+   "mae_vs_own_shot": 0.969,
+   "corr_vs_own_shot": 0.704,
+   "mae_vs_best": 1.476,
+   "mean_pred": 0.259,
+   "mean_own": -0.019
+  },
+  "bear_v3": {
+   "mae_vs_own_shot": 0.907,
+   "corr_vs_own_shot": 0.686,
+   "mae_vs_best": 1.797,
+   "mean_pred": -0.148,
+   "mean_own": 0.034
+  }
+ }
+}
