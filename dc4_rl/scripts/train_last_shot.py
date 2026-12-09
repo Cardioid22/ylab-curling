@@ -49,7 +49,8 @@ def observe_all(pos, present, hammer, rule="fgz"):
                      for p, q, h in zip(pos, present, hammer)]).astype(np.float32)
 
 
-def velocities(d, u):
+def _velocities(args):
+    d, u = args
     out = np.empty((len(d), 3), np.float64)
     kinds = np.empty(len(d), bool)
     for i in range(len(d)):
@@ -57,6 +58,18 @@ def velocities(d, u):
         out[i] = a.velocity()
         kinds[i] = a.target_speed > 0
     return out, kinds
+
+
+POOL = None  # process pool for the (pure Python) action -> release velocity step, set by --decode-workers
+
+
+def velocities(d, u):
+    if POOL is None or len(d) < 256:
+        return _velocities((d, u))
+    n = POOL._max_workers
+    parts = [(dd, uu) for dd, uu in zip(np.array_split(d, n), np.array_split(u, n)) if len(dd)]
+    res = list(POOL.map(_velocities, parts))
+    return np.concatenate([r[0] for r in res]), np.concatenate([r[1] for r in res])
 
 
 def simulate(pos, present, hammer, shots, eps, threads):
@@ -140,6 +153,8 @@ def main():
     ap.add_argument("--torch-threads", type=int, default=8)
     ap.add_argument("--rule", default="fgz")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--decode-workers", type=int, default=1, help="processes for decoding actions (the slow part)")
+    ap.add_argument("--start-iter", type=int, default=0, help="offset for logged iterations when continuing a run")
     ap.add_argument("--out", default="runs/last_shot")
     a = ap.parse_args()
     out = os.path.join(a.out, a.name)
@@ -173,7 +188,11 @@ def main():
     def save(path, it):
         torch.save({"state_dict": model.state_dict(), "hidden": a.hidden, "iter": it, "kind": "last_shot"}, path)
 
-    episodes = 0
+    global POOL
+    if a.decode_workers > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        POOL = ProcessPoolExecutor(a.decode_workers)
+    episodes = a.start_iter * a.batch
     for it in range(1, a.iters + 1):
         t1 = time.time()
         idx = rng.integers(len(pool["obs"]), size=a.batch)
@@ -219,7 +238,7 @@ def main():
                     stop = True
                     break
         ev_var = float(1 - (ret - v).var() / (ret.var() + 1e-8))
-        row = {"iter": it, "episodes": episodes, "seconds": round(time.time() - t1, 1), "lr": round(lr_now, 7),
+        row = {"iter": it + a.start_iter, "episodes": episodes, "seconds": round(time.time() - t1, 1), "lr": round(lr_now, 7),
                "reward": round(float(R.mean()), 3), "hit": round(float(hit.mean()), 3),
                "draw_short": round(float(((~hit) & (~inh)).mean()), 3), "entropy": round(float(np.mean(ents)), 3),
                "std_mean": round(model.log_std.exp().mean().item(), 3), "approx_kl": round(float(np.mean(kls)), 4),
@@ -231,8 +250,10 @@ def main():
             csv.writer(f).writerow([row.get(k, "") for k in fields])
         print(" ".join(f"{k}={row[k]}" for k in fields if k in row), flush=True)
         if it % 50 == 0:
-            save(os.path.join(out, f"iter_{it:04d}.pt"), it)
-    save(os.path.join(out, "final.pt"), a.iters)
+            save(os.path.join(out, f"iter_{it + a.start_iter:04d}.pt"), it + a.start_iter)
+    save(os.path.join(out, "final.pt"), a.iters + a.start_iter)
+    if POOL is not None:
+        POOL.shutdown()
     print(f"done in {time.time() - t0:.0f} s")
 
 
