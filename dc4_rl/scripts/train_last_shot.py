@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from dcrl import rules  # noqa: E402
 from dcrl.env import EndState, dcsim  # noqa: E402
 from dcrl.features import observe  # noqa: E402
+from dcrl import stone_model  # noqa: E402
 from dcrl.ppo_model import ActorCritic, decode  # noqa: E402
 from last_shot_regret import end_score  # noqa: E402
 
@@ -50,11 +51,11 @@ def observe_all(pos, present, hammer, rule="fgz"):
 
 
 def _velocities(args):
-    d, u = args
+    d, u, obs = args
     out = np.empty((len(d), 3), np.float64)
     kinds = np.empty(len(d), bool)
     for i in range(len(d)):
-        a = decode(int(d[i]), u[i])
+        a = decode(int(d[i]), u[i]) if obs is None else stone_model.decode(int(d[i]), u[i], obs[i])
         out[i] = a.velocity()
         kinds[i] = a.target_speed > 0
     return out, kinds
@@ -63,11 +64,13 @@ def _velocities(args):
 POOL = None  # process pool for the (pure Python) action -> release velocity step, set by --decode-workers
 
 
-def velocities(d, u):
+def velocities(d, u, obs=None):
+    """obs is needed (and given) only for stone-relative actions."""
     if POOL is None or len(d) < 256:
-        return _velocities((d, u))
+        return _velocities((d, u, obs))
     n = POOL._max_workers
-    parts = [(dd, uu) for dd, uu in zip(np.array_split(d, n), np.array_split(u, n)) if len(dd)]
+    os_ = np.array_split(obs, n) if obs is not None else [None] * n
+    parts = [(dd, uu, oo) for dd, uu, oo in zip(np.array_split(d, n), np.array_split(u, n), os_) if len(dd)]
     res = list(POOL.map(_velocities, parts))
     return np.concatenate([r[0] for r in res]), np.concatenate([r[1] for r in res])
 
@@ -92,7 +95,7 @@ def evaluate(model, ev, n, threads, seed):
         logits, mu, v = model(obs)
     d = logits.argmax(-1).numpy()
     u = mu[torch.arange(len(d)), torch.as_tensor(d)].numpy()
-    shots, hit = velocities(d, u)
+    shots, hit = velocities(d, u, ev["obs"] if getattr(model, "actions", "grid") == "stone" else None)
     rng = np.random.default_rng(seed)
     E = len(d)
     eps = np.stack([rng.normal(0, rules.SPEED_STD, (E, n)), rng.normal(0, rules.ANGLE_STD, (E, n))], -1)
@@ -136,6 +139,8 @@ def main():
     ap.add_argument("--iters", type=int, default=300)
     ap.add_argument("--batch", type=int, default=4096, help="episodes (= shots) per iteration")
     ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--actions", choices=["grid", "stone"], default="grid",
+                    help="grid: hits aim at a grid cell (dcrl.ppo_model); stone: hits name a stone (dcrl.stone_model)")
     ap.add_argument("--init", help="initialise from a checkpoint (e.g. runs/ppo/bear_v3/final.pt)")
     ap.add_argument("--init-log-std", type=float, default=-0.5)
     ap.add_argument("--lr", type=float, default=3e-4)
@@ -171,7 +176,7 @@ def main():
     print(f"pool {len(pool['obs'])} positions, eval {len(ev['obs'])} positions ({time.time() - t0:.0f} s); "
           f"step-1 losses on the eval positions: {ref}", flush=True)
 
-    model = ActorCritic(a.hidden, a.init_log_std)
+    model = (stone_model.StoneActorCritic if a.actions == "stone" else ActorCritic)(a.hidden, a.init_log_std)
     if a.init:
         ck = torch.load(a.init, map_location="cpu")
         model.load_state_dict(ck["state_dict"])
@@ -186,7 +191,7 @@ def main():
         csv.writer(f).writerow(fields)
 
     def save(path, it):
-        torch.save({"state_dict": model.state_dict(), "hidden": a.hidden, "iter": it, "kind": "last_shot"}, path)
+        torch.save({"state_dict": model.state_dict(), "hidden": a.hidden, "iter": it, "kind": "last_shot", "actions": a.actions}, path)
 
     global POOL
     if a.decode_workers > 1:
@@ -204,7 +209,7 @@ def main():
             m = mu[torch.arange(a.batch), d]
             u = m + model.log_std.exp() * torch.randn_like(m)
             old_logp, _, _ = model.log_prob(obs, d, u)
-        shots, hit = velocities(d.numpy(), u.numpy())
+        shots, hit = velocities(d.numpy(), u.numpy(), pool["obs"][idx] if a.actions == "stone" else None)
         eps = np.stack([rng.normal(0, rules.SPEED_STD, a.batch), rng.normal(0, rules.ANGLE_STD, a.batch)], 1)
         R, inh = simulate(pool["pos"][idx], pool["present"][idx], pool["hammer"][idx], shots, eps, a.threads)
         episodes += a.batch

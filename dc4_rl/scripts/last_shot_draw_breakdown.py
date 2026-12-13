@@ -1,15 +1,21 @@
+"""Step 2 diagnostics: where the greedy last-shot policy loses (hits / draws that leave the house, by who counts).
+
+python scripts/last_shot_draw_breakdown.py runs/last_shot/ls_A_long/final.pt [more checkpoints]
+"""
 import sys, os, numpy as np, torch
 sys.path.insert(0, "."); sys.path.insert(0, "scripts")
 from dcrl import rules
 from dcrl.env import dcsim
+from dcrl import stone_model
 from dcrl.ppo_model import ActorCritic, decode
 from train_last_shot import load_eval
 ev, _ = load_eval("runs/analysis/last_shot/v3_vs_heuristic", "fgz")
 for name in sys.argv[1:]:
-    ck = torch.load(name, map_location="cpu"); m = ActorCritic(ck.get("hidden", 256)); m.load_state_dict(ck["state_dict"])
+    ck = torch.load(name, map_location="cpu"); stone = ck.get("actions") == "stone"
+    m = (stone_model.StoneActorCritic if stone else ActorCritic)(ck.get("hidden", 256)); m.load_state_dict(ck["state_dict"])
     with torch.no_grad(): lg, mu, v = m(torch.as_tensor(ev["obs"]))
     d = lg.argmax(-1).numpy(); u = mu[torch.arange(len(d)), torch.as_tensor(d)].numpy()
-    acts = [decode(int(a), b) for a, b in zip(d, u)]
+    acts = [stone_model.decode(int(a), b, o) if stone else decode(int(a), b) for a, b, o in zip(d, u, ev["obs"])]
     draw = np.array([a.target_speed == 0 for a in acts])
     tdist = np.array([np.hypot(a.tx, a.ty - rules.TEE_Y) for a in acts])
     ty = np.array([a.ty for a in acts])

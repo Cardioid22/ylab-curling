@@ -69,6 +69,38 @@ def test_action_grid_covers_area():
     assert (a.tx, a.ty) == (GRID_X[0], GRID_Y[0])        # u = 0 aims at the grid point itself
 
 
+def test_stone_actions():
+    """Stone-relative hits aim at the named stone; empty slots are masked; draws match the grid model."""
+    import torch
+    from dcrl import ppo_model, rules, stone_model
+    from dcrl.env import EndState
+    from dcrl.features import observe
+    rng = np.random.default_rng(3)
+    pos = np.zeros((16, 2), np.float32); present = np.zeros(16, bool)
+    for i in (0, 1, 9, 12):                                   # two of team 0, two of team 1
+        pos[i] = (rng.uniform(-1.5, 1.5), rng.uniform(35, 40)); present[i] = True
+    st = EndState(rules.EndSetup(hammer=1), pos, present, shot=6)   # team 0 to move
+    obs = observe(st)
+    own = sorted((0, 1), key=lambda i: np.hypot(pos[i, 0], pos[i, 1] - rules.TEE_Y))
+    opp = sorted((9, 12), key=lambda i: np.hypot(pos[i, 0], pos[i, 1] - rules.TEE_Y))
+    for slot, i in [(0, own[0]), (1, own[1]), (8, opp[0]), (9, opp[1])]:
+        a = stone_model.decode(stone_model.N_DRAW + slot, [0, 0, 1, 0], obs)
+        assert abs(a.tx - pos[i, 0]) < 1e-5 and abs(a.ty - pos[i, 1]) < 1e-5 and a.target_speed == 3.8
+    a = stone_model.decode(stone_model.N_DRAW + stone_model.N_SLOT + 8, [-1, 0, -1, 0], obs)   # ccw, thin
+    assert a.ccw and abs(a.tx - (pos[opp[0], 0] - 2 * rules.STONE_RADIUS)) < 1e-5 and a.target_speed == 0.5
+    for d in (0, 50, ppo_model.N_CELL + 7):                   # draws: identical to the grid model
+        g, s_ = ppo_model.decode(d if d < ppo_model.N_CELL else d + ppo_model.N_CELL, [0.3, -0.2, 0, 0.5]), \
+            stone_model.decode(d, [0.3, -0.2, 0, 0.5], obs)
+        assert (g.tx, g.ty, g.ccw, g.target_speed, g.omega_abs) == (s_.tx, s_.ty, s_.ccw, s_.target_speed, s_.omega_abs)
+    m = stone_model.slot_mask(torch.as_tensor(obs[None]))[0].numpy()
+    allowed = {stone_model.N_DRAW + k for k in (0, 1, 8, 9)} | {stone_model.N_DRAW + 16 + k for k in (0, 1, 8, 9)}
+    assert m[:stone_model.N_DRAW].all() and {i for i in range(stone_model.N_DRAW, stone_model.N_DISC) if m[i]} == allowed
+    net = stone_model.StoneActorCritic()
+    for _ in range(200):
+        d, u, lp, v = net.act(obs, rng)
+        assert d < stone_model.N_DRAW or d in allowed
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
